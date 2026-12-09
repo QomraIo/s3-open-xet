@@ -12,7 +12,13 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
-    let commit = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
+    // A container build has no `.git`, so it passes the commit in.
+    println!("cargo:rerun-if-env-changed=OPENXET_GIT_COMMIT");
+    let commit = std::env::var("OPENXET_GIT_COMMIT")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(&["rev-parse", "--short", "HEAD"]))
+        .unwrap_or_else(|| "unknown".to_owned());
     println!("cargo:rustc-env=OPENXET_GIT_COMMIT={commit}");
 
     // Rerun when HEAD moves. In a linked worktree HEAD lives in the
