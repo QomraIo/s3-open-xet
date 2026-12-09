@@ -1,0 +1,171 @@
+name: image
+
+# Every push and pull request builds the server image for amd64 and arm64.
+# Pushes to the branches in PUBLISH_BRANCHES also publish it to
+# ghcr.io/<owner>/<repo>, as one multi-arch image (design §9). See
+# docs/guides/container-image.md.
+
+on:
+  push:
+    # Their pull requests build them already.
+    branches-ignore: ["dependabot/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # main, and the branch that carries the M3 work until it merges.
+  PUBLISH_BRANCHES: "refs/heads/main refs/heads/postgres-index"
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide whether to publish
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          publish=false
+          if [ "$EVENT" = push ] && [[ " $PUBLISH_BRANCHES " == *" $REF "* ]]; then
+            publish=true
+          fi
+          {
+            echo "publish=$publish"
+            echo "image=ghcr.io/${REPO,,}"
+            echo "commit=${GITHUB_SHA::7}"
+            echo "pair=${PLATFORM//\//-}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: steps.plan.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          tags: ${{ steps.plan.outputs.publish != 'true' && 'openxet:ci' || '' }}
+          build-args: OPENXET_GIT_COMMIT=${{ steps.plan.outputs.commit }}
+          cache-from: type=gha,scope=image-${{ steps.plan.outputs.pair }}
+          cache-to: type=gha,mode=max,scope=image-${{ steps.plan.outputs.pair }}
+          # Pushed by digest only; the merge job names the multi-arch image.
+          outputs: >-
+            ${{ steps.plan.outputs.publish == 'true'
+              && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.plan.outputs.image)
+              || 'type=docker,dest=/tmp/image.tar' }}
+      - name: The image starts and answers /healthz
+        env:
+          PUBLISHED: ${{ steps.plan.outputs.publish == 'true' && format('{0}@{1}', steps.plan.outputs.image, steps.build.outputs.digest) || '' }}
+        run: |
+          ref="${PUBLISHED:-openxet:ci}"
+          [ -n "$PUBLISHED" ] || docker load -i /tmp/image.tar
+          docker run --rm "$ref" --version
+          docker run -d --name openxet -p 8080:8080 "$ref"
+          for _ in $(seq 30); do
+            curl -fsS http://127.0.0.1:8080/healthz && exit 0
+            sleep 1
+          done
+          docker logs openxet
+          exit 1
+      - name: Keep the digest
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+      - if: steps.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ steps.plan.outputs.pair }}
+          path: /tmp/digests/*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Decide whether to publish
+        id: plan
+        env:
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          publish=false
+          [[ " $PUBLISH_BRANCHES " == *" $REF "* ]] && publish=true
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${REPO,,}" >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.publish == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+      - if: steps.plan.outputs.publish == 'true'
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        env:
+          # imagetools puts them on the multi-arch index.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
+        with:
+          images: ${{ steps.plan.outputs.image }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+      - if: steps.plan.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: steps.plan.outputs.publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the multi-arch image
+        if: steps.plan.outputs.publish == 'true'
+        working-directory: /tmp/digests
+        env:
+          IMAGE: ${{ steps.plan.outputs.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
+        run: |
+          args=()
+          while IFS= read -r tag; do [ -n "$tag" ] && args+=(-t "$tag"); done <<< "$TAGS"
+          while IFS= read -r a; do [ -n "$a" ] && args+=(--annotation "$a"); done <<< "$ANNOTATIONS"
+          docker buildx imagetools create "${args[@]}" $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:sha-${GITHUB_SHA::7}"

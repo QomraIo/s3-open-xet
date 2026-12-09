@@ -1,0 +1,7 @@
+# Only what `cargo build -p openxet` and the image need.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!NOTICE
+!crates/

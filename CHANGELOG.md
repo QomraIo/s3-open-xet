@@ -16,6 +16,10 @@ in CI.
 
 ### Added in M3
 
+- A container image for `linux/amd64` and `linux/arm64`, with Debian's
+  `git`, built on every push and pull request and published to
+  `ghcr.io/qomraio/s3-open-xet` from `main` and `postgres-index`
+  ([container image](docs/guides/container-image.md)).
 - Keep the index in Postgres: `[index] url = "postgres://…"`, with the
   password in `index.password_file` or `PGPASSWORD`, never the URL. Every
   node connected to the database serves the same repositories, and your

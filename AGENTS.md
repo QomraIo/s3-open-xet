@@ -318,6 +318,7 @@ OPENXET_TEST_GIT_237=~/.cache/openxet/git-2.37.7/bin/git cargo nextest run -p op
 OPENXET_BIN=$PWD/target/debug/openxet uv run --frozen --directory compat pytest                 # all of it (Gitea included), plus the HF baseline against huggingface.co
 cargo nextest list --workspace --message-format json > /tmp/tests.json && python3 -I scripts/check-security-tests-map.py --nextest /tmp/tests.json # security test map vs the Rust tests that run (CI gate)
 uv run --frozen --directory compat pytest --collect-only -q > /tmp/compat-tests.txt && python3 -I scripts/check-security-tests-map.py --pytest /tmp/compat-tests.txt # the same for the compat tests (CI gate)
+docker build --build-arg OPENXET_GIT_COMMIT=$(git rev-parse --short HEAD) -t openxet . # the server image (CI: image, which publishes it to GHCR from main and postgres-index)
 scripts/build-site.sh                                      # openxet.com, landing + docs/, into target/site/public; needs mdbook 0.5.4, Python 3 and Node.js 22+ (CI: docs-site; main deploys it)
 mdbook serve site --open                                   # live preview of the docs site while editing docs/
 npm test --prefix hosted/waitlist                           # waitlist handler/store tests; Node 26.7.0, no dependency install (CI: hosted waitlist)
