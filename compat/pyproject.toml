@@ -28,6 +28,6 @@ markers = [
 
 [dependency-groups]
 dev = [
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
     "pyjwt==2.15.1",
 ]
