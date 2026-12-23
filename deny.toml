@@ -29,6 +29,7 @@ exceptions = [
     { allow = ["NCSA"], crate = "libfuzzer-sys" },
     { allow = ["CC0-1.0"], crate = "notify" },
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
     { allow = ["BSL-1.0"], crate = "xxhash-rust" },
 ]
 
